@@ -224,6 +224,9 @@ html.q2 #q2{display:block; min-height:100%}
 .q2-table tbody tr[aria-selected="true"] td{background:color-mix(in srgb,var(--accent) 12%,var(--surface))}
 .q2-table tbody tr:last-child td{border-bottom:0}
 .q2-table .gone td{color:var(--muted)}
+.q2-table td.q2-pic{text-align:center;width:3.5em}
+.q2-table td.q2-pic.none{color:var(--muted)}
+.q2-table th:last-child button{text-align:center}
 .q2-tag{display:inline-block;font-size:.78rem;padding:1px 7px;border-radius:999px;border:1px solid var(--rule);color:var(--muted)}
 .q2-tag.nfa{border-color:var(--brass);color:var(--brass)}
 .q2-tag.gone{border-style:dashed}
@@ -2386,7 +2389,7 @@ M.list = () => {
       || r.repairs.some(x => [x.desc, x.date, fmtDate(x.date), x.cost].some(v => String(v || "").toLowerCase().includes(q))));
   }
   const k = M.sort.key, dir = M.sort.dir;
-  const val = r => k === "type" ? typeLabel(r) : k === "status" ? (isDisposed(r) ? "Disposed" : "Held") : (r[k] || "");
+  const val = r => k === "type" ? typeLabel(r) : k === "status" ? (isDisposed(r) ? "Disposed" : "Held") : k === "photos" ? String(r.photos.length) : (r[k] || "");
   list.sort((a,b) => {
     const A = val(a), B = val(b);
     if(!A && B) return 1; if(A && !B) return -1;
@@ -2401,7 +2404,7 @@ M.listHTML = (st, nfa) => {
       <button class="q2-btn primary" data-act="new">New entry</button> <button class="q2-btn" data-act="open">Open a ledger</button>
       <p style="margin-top:14px">You can also drop a .csv file anywhere on this page.</p></div></main>`;
   const list = M.list();
-  const cols = [["log_no","Log"],["type","Type"],["make","Make"],["model","Model"],["caliber","Caliber"],["serial","Serial"],["acq_date","Acquired"],["status","Status"]];
+  const cols = [["log_no","Log"],["type","Type"],["make","Make"],["model","Model"],["caliber","Caliber"],["serial","Serial"],["acq_date","Acquired"],["status","Status"],["photos","Pic"]];
   const segs = [["ALL","All",st.n],["HELD","Held",st.h],["DISPOSED","Disposed",st.d],["NFA","NFA",nfa]];
   const sel = M.sel && S.records.includes(M.sel) ? M.sel : null;
   return `<main class="q2-main ${sel ? "has-detail" : ""}">
@@ -2418,7 +2421,8 @@ M.listHTML = (st, nfa) => {
         <td>${isNFA(r) ? `<span class="q2-tag nfa">${h(typeLabel(r))}</span>` : h(typeLabel(r))}</td>
         <td>${h(r.make)}</td><td>${h(r.model)}</td><td>${h(r.caliber)}</td><td class="ser">${h(r.serial)}</td>
         <td class="num">${h(fmtShort(r.acq_date))}</td>
-        <td>${isDisposed(r) ? `<span class="q2-tag gone">Disposed</span>` : "Held"}</td></tr>`).join("")}
+        <td>${isDisposed(r) ? `<span class="q2-tag gone">Disposed</span>` : "Held"}</td>
+        <td class="num q2-pic${r.photos.length ? "" : " none"}" aria-label="${plural(r.photos.length, "photo")}">${r.photos.length}</td></tr>`).join("")}
       </tbody></table></div>
     ${!list.length ? `<p style="color:var(--muted)">Nothing matches. <button class="q2-btn plain" data-act="clearsearch">Clear the search and filter</button></p>` : ""}
   </section>
