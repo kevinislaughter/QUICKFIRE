@@ -71,6 +71,23 @@ In Quickfire 2000, **Ctrl+S** (or **⌘S**) saves, **/** jumps to the search box
 
 ---
 
+## Photos
+
+Each entry can have photos. They live as ordinary image files in a folder you choose, ideally a `photos` folder next to your ledger. The CSV's `photos` column lists each entry's file names, so the ledger stays a plain spreadsheet and the pictures stay ordinary files you can browse without QUICKFIRE.
+
+- **Adding.** In Quickfire 2000, open an entry and choose **Add photos**. In classic mode, open a record and press **A**. The first time, you're asked to choose the folder.
+- **Names.** Files are named for the entry: log number, make, model, then a sequence number, as in `1310-Anderson-AM-15-01.jpg`. Serial numbers are deliberately left out of file names. If you change an entry's log number, make or model, its photos are renamed to match (Chrome and Edge).
+- **Cleaning.** Every photo is re-saved on the way in. That strips the hidden data phones attach, including the GPS location where the picture was taken, and shrinks anything larger than 2000 pixels.
+- **Viewing.** Quickfire 2000 shows thumbnails on the entry card and full-size photos in a viewer. Classic mode (**V** on a record) renders them the way a 1990 graphics card would have: low resolution, four shades of phosphor green, ordered dithering.
+- **Removing** a photo takes it off the entry. The file itself stays in the folder.
+
+| Browser | Photo folder |
+|---|---|
+| Chrome, Edge | Read and write. QUICKFIRE saves new photos into the folder, renames them when an entry changes, and remembers the folder next time (it asks once per session for permission). |
+| Firefox, Safari | Read-only, chosen each session. New photos are cleaned and downloaded under their proper names; move them into the folder yourself. |
+
+---
+
 ## Getting started
 
 1. Download `index.html`.
@@ -111,6 +128,7 @@ Type these anywhere outside an entry.
 | `CHECK` | List warnings from the last file opened |
 | `AUTOSAVE` | Toggle writing each change straight to the file |
 | `RECOVERY` | Toggle the browser recovery copy (turning it off erases it) |
+| `FOLDER` | Link the folder where photos are kept |
 | `SOUND` | Toggle the PC speaker |
 | `2000` | Switch to Quickfire 2000 |
 | `LOOK` | Redraw the screen |
@@ -145,6 +163,7 @@ The ledger is a UTF-8 CSV with one row per firearm. It opens in any spreadsheet,
 | `nfa_item`, `nfa_form`, `nfa_registrant_type`, `nfa_registrant`, `nfa_status`, `nfa_submitted`, `nfa_approved`, `nfa_stamp`, `nfa_oal` | NFA registration |
 | `acq_source`, `acq_source_other`, `acq_date`, `acq_condition`, `acq_name`, `acq_cost`, `acq_address` | Acquisition |
 | `repairs` | Repairs and modifications, one per line in a single cell, as `YYYY-MM-DD \| description \| cost` |
+| `photos` | Photo file names, one per line in a single cell. Ledgers without this column load normally. |
 | `disp_source`, `disp_source_other`, `disp_date`, `disp_price`, `disp_name`, `disp_id`, `disp_phone`, `disp_dob`, `disp_other`, `disp_address` | Disposition |
 | `created`, `modified` | Timestamps |
 
@@ -172,7 +191,8 @@ Every export can be downloaded, printed, or shown on screen, for the whole ledge
 - QUICKFIRE itself makes no network requests. The typeface is embedded, so the file works fully offline.
 - **The ledger is not encrypted.** A ledger's disposition section can hold names, addresses, ID numbers and dates of birth. Keep the CSV somewhere you'd keep paper records.
 - **Recovery copy.** Unless you turn it off with `RECOVERY`, a plaintext copy of the ledger is also kept in the browser's local storage, so a closed tab doesn't cost you your work. Turning it off erases it.
-- **Don't commit your ledger.** This repository's `.gitignore` excludes every `.csv` file except the fictional example. If you fork it, keep it that way.
+- **Photos** are re-saved without location or camera data. The photo folder is not encrypted either. In Chrome and Edge, the browser remembers which folder you linked (just the folder, not its contents) so it can offer it again.
+- **Don't commit your ledger.** This repository's `.gitignore` excludes every `.csv` file except the fictional example, and any `photos` folder or loose photo files. If you fork it, keep it that way.
 
 QUICKFIRE is a personal record-keeping tool. It is not an ATF bound book or a compliance system, and it makes no claim to satisfy any federal, state or local record-keeping requirement.
 

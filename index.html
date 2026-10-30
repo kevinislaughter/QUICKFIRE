@@ -141,7 +141,9 @@ body{
 .art{font-family:"Segoe UI Symbol","Apple Braille","Noto Sans Symbols 2","DejaVu Sans",monospace;font-size:1em;line-height:1;letter-spacing:0}
 #printout{display:none}
 .sr-only{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
-#filepick{display:none}
+#filepick,.hidden-input{display:none}
+.phos-img{display:block;margin:calc(var(--fs)*.25) auto;image-rendering:pixelated;image-rendering:crisp-edges;max-width:100%;
+  width:auto;height:auto;filter:drop-shadow(0 0 3px var(--glow))}
 
 /* ═════════════ QUICKFIRE 2000 ═════════════ */
 #q2{display:none}
@@ -250,6 +252,15 @@ html.q2 #q2{display:block; min-height:100%}
 .q2-reps td{padding:5px 0;border-bottom:1px dotted var(--rule);vertical-align:top}
 .q2-reps td:first-child{width:7.5em;color:var(--muted)}
 .q2-reps td:last-child{text-align:right;width:6em}
+.q2-thumbs{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:8px;margin-bottom:10px}
+.q2-thumb{aspect-ratio:1;border:1px solid var(--rule);border-radius:6px;background:var(--sunk);padding:0;cursor:pointer;overflow:hidden;
+  display:flex;align-items:center;justify-content:center;font-size:.75rem;color:var(--muted);text-align:center}
+.q2-thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.q2-photo-acts{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
+.q2-photo-acts small{color:var(--muted)}
+.q2-photo-view{display:flex;align-items:center;justify-content:center;background:var(--sunk);border-radius:6px;min-height:200px;margin-bottom:8px}
+.q2-photo-view img{max-width:100%;max-height:68vh;display:block}
+.q2-photo-name{font-family:var(--mono);font-size:.85rem;color:var(--muted);overflow-wrap:anywhere}
 
 /* editor */
 .q2-editor{background:var(--surface);border:1px solid var(--rule);border-radius:8px;width:100%;max-width:920px;margin:0 auto}
@@ -317,6 +328,8 @@ html.q2 #q2{display:block; min-height:100%}
 <div id="q2"></div>
 <pre id="printout"></pre>
 <input type="file" id="filepick" accept=".csv,text/csv">
+<input type="file" id="photopick" accept="image/*" multiple class="hidden-input">
+<input type="file" id="photodir" webkitdirectory multiple class="hidden-input">
 
 <!--
   EASTER EGG: type X alone at the VAULT> prompt.
@@ -778,7 +791,7 @@ const CSV_COLS = [
   "action","finish","barrel","notes",
   "nfa_item","nfa_form","nfa_registrant_type","nfa_registrant","nfa_status","nfa_submitted","nfa_approved","nfa_stamp","nfa_oal",
   "acq_source","acq_source_other","acq_date","acq_condition","acq_name","acq_cost","acq_address",
-  "repairs",
+  "repairs","photos",
   "disp_source","disp_source_other","disp_date","disp_price","disp_name","disp_id","disp_phone",
   "disp_dob","disp_other","disp_address",
   "created","modified"
@@ -823,9 +836,10 @@ function blankRecord(){
   const r = {};
   CSV_COLS.forEach(c => r[c] = "");
   r.repairs = [];
+  r.photos = [];
   return r;
 }
-function clone(r){ const c = Object.assign({}, r); c.repairs = (r.repairs||[]).map(x => Object.assign({}, x)); return c; }
+function clone(r){ const c = Object.assign({}, r); c.repairs = (r.repairs||[]).map(x => Object.assign({}, x)); c.photos = (r.photos||[]).slice(); return c; }
 function isDisposed(r){ return r.status === "DISPOSED" || !!(r.disp_source || r.disp_date || r.disp_name || r.disp_price); }
 function typeOf(r, short){
   if(isNFA(r)) return short ? "NFA/" + (NFA_SHORT[r.nfa_item] || "?") : ("NFA" + (r.nfa_item ? ": " + r.nfa_item : ""));
@@ -929,6 +943,7 @@ function toCSV(recs){
   recs.forEach(r => {
     const row = CSV_COLS.map(c => {
       if(c === "repairs") return csvCell(repairsToCell(r.repairs));
+      if(c === "photos") return csvCell(photosToCell(r.photos));
       if(c === "status") return csvCell(isDisposed(r) ? "DISPOSED" : "HELD");
       return csvCell(r[c]);
     });
@@ -990,7 +1005,7 @@ function parseLedger(text){
   if(dupCols.length) errors.push(`THE HEADER REPEATS ${[...new Set(dupCols)].join(", ").toUpperCase()}.`);
   const unknown = head.filter(h => h && !CSV_COLS.includes(h));
   if(unknown.length) warnings.push(`IGNORED UNKNOWN COLUMNS: ${unknown.join(", ").toUpperCase()}.`);
-  const missing = CSV_COLS.filter(c => !head.includes(c));
+  const missing = CSV_COLS.filter(c => !head.includes(c) && c !== "photos");   /* photos arrived later; older ledgers simply have none */
   if(missing.length && head.includes("log_no")) warnings.push(`MISSING COLUMNS, LEFT BLANK: ${missing.join(", ").toUpperCase()}.`);
   if(errors.length) return { records, warnings, errors };
   const seen = new Map();
@@ -1001,6 +1016,7 @@ function parseLedger(text){
     const r = blankRecord();
     head.forEach((h, i) => {
       if(h === "repairs") r.repairs = cellToRepairs(cells[i]);
+      else if(h === "photos") r.photos = cellToPhotos(cells[i]);
       else if(h in r) r[h] = (cells[i] ?? "").trim();
     });
     normalize(r);
@@ -1089,6 +1105,10 @@ function recordScreen(r){
       d.forEach((ln,j) => L.push((" " + (j ? " ".repeat(12) : pad(fmtDate(x.date),12)) + pad(ln,54) + (j ? "" : padL(fmtMoney(x.cost),12))).replace(/\s+$/,"")));
     });
   }
+  if(r.photos && r.photos.length){
+    L.push(rule("PHOTOGRAPHS"));
+    r.photos.forEach((n, i) => L.push(" " + pad(String(i + 1) + ".", 4) + n));
+  }
   if(isDisposed(r)){
     L.push(rule("DISPOSED"));
     L.push(...pair("DATE", fmtDate(r.disp_date), "VIA", srcOf(r,"disp")));
@@ -1152,7 +1172,7 @@ function cleanText(recs){
 }
 function jsonText(recs){
   return JSON.stringify({ generator:`QUICKFIRE v${VERSION}`, exported: todayISO(), records: recs.map(r => {
-    const o = {}; CSV_COLS.forEach(c => { o[c] = c === "repairs" ? r.repairs : c === "status" ? (isDisposed(r) ? "DISPOSED" : "HELD") : r[c]; });
+    const o = {}; CSV_COLS.forEach(c => { o[c] = c === "repairs" ? r.repairs : c === "photos" ? r.photos : c === "status" ? (isDisposed(r) ? "DISPOSED" : "HELD") : r[c]; });
     return o;
   }) }, null, 2);
 }
@@ -1493,6 +1513,9 @@ function globalVerb(input){
     case "OPEN": case "LOAD": case "RESTORE": openLogbook(); return true;
     case "EXPORT": case "PRINT": case "OUTPUT": exportStart(null); return true;
     case "2000": case "MODERN": setUI("q2"); return true;
+    case "FOLDER":
+      linkPhotoFolder().then(res => say(res.ok ? `PHOTO FOLDER: ${PH.name.toUpperCase()}${res.readonly ? " (READ-ONLY IN THIS BROWSER)" : ""}.` : "NO FOLDER LINKED."));
+      return true;
     case "QUICKFIRE": if(rest[0] === "2000"){ setUI("q2"); return true; } break;
     case "RECOVERY":
       setRecovery(!S.recovery);
@@ -1820,7 +1843,7 @@ function review(){
   }, "R RECORD  E EDIT  A ABANDON  BACK");
 }
 function commit(){
-  const r = W.rec, now = stamp();
+  const r = W.rec, now = stamp(), oldBase = W.orig ? photoBase(W.orig) : null;
   r.modified = now; if(!r.created) r.created = now;
   if(W.isNew) S.records.push(r);
   else { const i = S.records.indexOf(W.orig); if(i >= 0) S.records[i] = r; else S.records.push(r); }
@@ -1828,6 +1851,10 @@ function commit(){
   W = null;
   markDirty(); beep(1320,.05);
   viewRecord(r, recordedNote(wasNew ? "ENTRY RECORDED." : "AMENDMENT RECORDED."));
+  if(oldBase && oldBase !== photoBase(r) && r.photos.length) syncPhotoNames(r, oldBase).then(res => {
+    if(res.renamed) say(`${res.renamed} PHOTO FILE${res.renamed===1?"":"S"} RENAMED TO MATCH.`, "dim");
+    if(res.stale) say(`${res.stale} PHOTO FILE${res.stale===1?" KEEPS ITS":"S KEEP THEIR"} OLD NAME${res.stale===1?"":"S"}: THE PHOTO FOLDER ISN'T WRITABLE HERE. THE LEDGER STILL FINDS ${res.stale===1?"IT":"THEM"}.`, "dim");
+  });
 }
 function confirmAbort(){
   say("ABANDON THIS ENTRY? NOTHING WILL CHANGE IN THE LEDGER.");
@@ -1939,7 +1966,9 @@ function viewRecord(r, notice){
   const o = [["E","E","AMEND"],["R","R","ADD REPAIR"]];
   if(r.repairs.length) o.push(["K","K","STRIKE REPAIR"]);
   o.push(isDisposed(r) ? ["U","U","UNDO DISPOSITION"] : ["D","D","DISPOSE"]);
-  o.push(["O","O","EXPORT THIS"],["DEL","DEL","DELETE"]);
+  o.push(["O","O","EXPORT THIS"]);
+  if(r.photos.length) o.push(["V","V",`VIEW PHOTOS (${r.photos.length})`]);
+  o.push(["A","A","ADD PHOTO"],["DEL","DEL","DELETE"]);
   if(i > 0) o.push(["P","P","PREV"]);
   if(i >= 0 && i < list.length - 1) o.push(["N","N","NEXT"]);
   o.push(["B","B","RACK"],["M","M","VAULT"]);
@@ -1956,12 +1985,78 @@ function recordInput(v, r, list, i){
     case "D": return startWizard(r, false, { jump:"_possess", disposed:true });
     case "U": return undoDisposition(r);
     case "O": return exportStart(r);
+    case "V": case "VIEW": case "PHOTOS":
+      if(!r.photos.length) return err("NO PHOTOS ON THIS RECORD. A ADDS ONE.");
+      return viewPhotos(r, 0);
+    case "A": case "ADD": case "PHOTO": return classicAddPhoto(r);
     case "DEL": case "DELETE": return deleteRecord(r);
     case "P": if(i > 0) return viewRecord(list[i-1]); return err("THIS IS THE FIRST PAGE.");
     case "N": if(i < list.length-1) return viewRecord(list[i+1]); return err("THIS IS THE LAST PAGE.");
     case "B": case "BACK": return browse();
   }
   if(!globalVerb(v)) err("NOT AN OPTION HERE. TRY ONE OF THE BRACKETED KEYS.");
+}
+/* classic photo viewer: dithered green, one photo per screen */
+async function viewPhotos(r, idx){
+  const n = r.photos.length;
+  if(!n) return viewRecord(r, "NO PHOTOS LEFT ON THIS RECORD.");
+  idx = (idx + n) % n;
+  const name = r.photos[idx];
+  S.screen = () => viewPhotos(r, idx);
+  cls();
+  raw(rule(`PHOTO ${idx + 1} OF ${n}  ·  LOG #${r.log_no}`));
+  ln(`<span class="dim">${esc(" " + name)}</span>`);
+  const ready = await photoFolderReady();
+  let shown = false;
+  if(ready){
+    const url = await photoURL(name);
+    if(url){
+      try{
+        const c = await phosphorCanvas(url), fs = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--fs")) || 16;
+        const maxH = Math.max(120, out.clientHeight - fs * 6.5), k = Math.min(maxH / c.height, out.clientWidth / c.width);
+        c.style.height = Math.floor(c.height * Math.max(1, Math.floor(k * 2) / 2)) + "px";   /* whole or half-step scaling keeps the pixels square */
+        const d = document.createElement("div"); d.appendChild(c); out.appendChild(d); shown = true;
+      }
+      catch(e){ err("THAT FILE WON'T DECODE IN THIS BROWSER."); }
+    } else say("THAT FILE ISN'T IN THE LINKED PHOTO FOLDER.");
+  } else say("NO PHOTO FOLDER IS LINKED. L LINKS THE FOLDER WHERE YOUR PHOTOS LIVE.");
+  blank();
+  const o = [];
+  if(n > 1) o.push(["N","N","NEXT"],["P","P","PREV"]);
+  if(!ready) o.push(["L","L","LINK PHOTO FOLDER"]);
+  o.push(["X","X","REMOVE FROM RECORD"],["B","B","BACK TO RECORD"]);
+  opts(o);
+  if(shown) out.scrollTop = 0;
+  ask("PHOTO>", async v => {
+    const U = v.trim().toUpperCase();
+    if(U === "N" || U === "") return viewPhotos(r, idx + 1);
+    if(U === "P") return viewPhotos(r, idx - 1);
+    if(U === "L"){ const res = await linkPhotoFolder(); if(res.ok) return viewPhotos(r, idx); return say("NO FOLDER LINKED."); }
+    if(U === "X"){
+      say(`TAKE ${name} OFF THIS RECORD? THE FILE ITSELF STAYS IN THE FOLDER.`);
+      opts([["Y","Y","REMOVE IT"],["N","N","KEEP IT"]]);
+      return ask("REMOVE?", w => { if(/^Y/i.test(w.trim())){ removePhoto(r, name); if(!r.photos.length) return viewRecord(r, "PHOTO REMOVED FROM THE RECORD."); return viewPhotos(r, idx); } viewPhotos(r, idx); }, "Y REMOVE  N KEEP");
+    }
+    if(U === "B" || U === "BACK") return viewRecord(r);
+    if(!globalVerb(v)) err("N, P, X OR B.");
+  }, "N NEXT  P PREV  X REMOVE  B BACK");
+}
+async function classicAddPhoto(r){
+  if(!(await photoFolderReady())){
+    say("FIRST, SHOW ME WHERE THE PHOTOS LIVE. CHOOSE (OR MAKE) A FOLDER, IDEALLY NEXT TO THE LEDGER FILE.");
+    const res = await linkPhotoFolder();
+    if(!res.ok) return say("NO FOLDER LINKED. NOTHING ADDED.");
+    return say(`FOLDER ${PH.name.toUpperCase()} LINKED${res.readonly ? " (READ-ONLY IN THIS BROWSER)" : ""}. PRESS A AGAIN TO CHOOSE THE PHOTO.`);
+  }
+  const files = await pickImages();
+  if(!files.length) return say("NO PHOTO CHOSEN.");
+  say("DEVELOPING...", "dim");
+  const res = await addPhotos(r, files);
+  const msg = [];
+  if(res.added.length) msg.push(`${res.added.length} PHOTO${res.added.length===1?"":"S"} FILED AS ${res.added.join(", ")}.`);
+  if(res.downloaded) msg.push("THIS BROWSER CAN'T WRITE TO THE FOLDER, SO THE CLEANED FILE WAS DOWNLOADED. MOVE IT INTO YOUR PHOTO FOLDER.");
+  if(res.failed.length) msg.push(`COULDN'T READ ${res.failed.join(", ")}. TRY A JPEG OR PNG.`);
+  viewRecord(r, msg.join(" ") || "NOTHING ADDED.");
 }
 function quickRepair(r){
   const rep = { date:"", desc:"", cost:"" };
@@ -2138,6 +2233,7 @@ function showHelp(){
    FIND <WORDS>        SEARCH EVERY FIELD, REPAIRS INCLUDED
    EXAMINE <LOG#>      OPEN A RECORD          (X 12 FOR SHORT)
    DROP <LOG#>         RECORD A DISPOSITION
+                       ON A RECORD: A ADDS A PHOTO, V VIEWS THEM
    SAVE / SAVE AS      WRITE THE LEDGER TO DISK
    OPEN                READ A LEDGER FILE (OR DROP A .CSV ON THE SCREEN)
    EXPORT / PRINT      RECORD SCREENS, DOT-MATRIX, LEDGER, CLEAN LIST, CSV, JSON
@@ -2145,6 +2241,7 @@ function showHelp(){
    AUTOSAVE            TOGGLE WRITING EACH CHANGE STRAIGHT TO THE FILE
    RECOVERY            TOGGLE THE BROWSER RECOVERY COPY (OFF ERASES IT)
    CHECK               LIST WARNINGS FROM THE LAST FILE OPENED
+   FOLDER              LINK THE FOLDER WHERE PHOTOS ARE KEPT
    SOUND               TOGGLE THE PC SPEAKER
    2000                SWITCH TO QUICKFIRE 2000, THE PLAIN WEB VERSION
    ABOUT               VERSION AND CREDITS
@@ -2257,6 +2354,7 @@ M.render = () => {
           <button data-act="autosave" role="menuitem">Autosave <small>${S.autosave ? "On" : "Off"}</small></button>
           <button data-act="recovery" role="menuitem">Browser recovery copy <small>${S.recovery ? "On" : "Off"}</small></button>
           <button data-act="warnings" role="menuitem">File warnings <small>${(S.lastWarnings || []).length}</small></button>
+          <button data-act="folder" role="menuitem">Photo folder <small>${h(PH.name || "Not linked")}</small></button>
           <hr><button data-act="fresh" role="menuitem">Start a new ledger</button>
           <hr><button data-act="classic" role="menuitem">Switch to classic Quickfire</button>
         </div>
@@ -2272,6 +2370,7 @@ M.render = () => {
   <div class="q2-toasts" aria-live="polite"></div>`;
   if(keepToasts) root.querySelector(".q2-toasts").replaceWith(keepToasts);
   if(M.view === "edit") M.wireEditor();
+  M.loadThumbs();
   document.title = (S.dirty ? "• " : "") + "Quickfire 2000" + (S.fileName ? " — " + S.fileName : "");
 };
 
@@ -2352,6 +2451,10 @@ M.cardHTML = r => {
       ${dl("From", r.acq_name, true)}${dl("FFL # or address", r.acq_address, true)}</dl></section>
     <section class="q2-sec"><h3>Repairs and modifications</h3>
       ${r.repairs.length ? `<table class="q2-reps"><tbody>${r.repairs.map(x => `<tr><td class="num">${h(fmtShort(x.date))}</td><td>${h(x.desc)}</td><td class="num">${h(fmtMoney(x.cost))}</td></tr>`).join("")}</tbody></table>` : `<p style="color:var(--muted);margin:0 0 10px">None recorded.</p>`}</section>
+    <section class="q2-sec"><h3>Photos</h3>
+      ${r.photos.length ? `<div class="q2-thumbs">${r.photos.map((n, i) => `<button class="q2-thumb" data-act="photo" data-n="${i}" data-photo="${h(n)}" aria-label="Photo ${i + 1}: ${h(n)}">Loading…</button>`).join("")}</div>` : ""}
+      <div class="q2-photo-acts"><button class="q2-btn" data-act="addphoto">Add photos</button>
+        <small>${PH.name ? `Folder: ${h(PH.name)}${PH.dir ? "" : " (read-only here)"}` : "No photo folder linked yet"}</small></div></section>
     ${gone ? `<section class="q2-sec"><h3>Disposed</h3><dl class="q2-grid">
       ${dl("Date", fmtShort(r.disp_date))}${dl("How", r.disp_source === "OTHER" ? r.disp_source_other || "Other" : cap(r.disp_source))}${dl("Price", fmtMoney(r.disp_price))}${dl("Phone", r.disp_phone)}
       ${dl("To", r.disp_name, true)}${dl("ID #", r.disp_id)}${dl("Date of birth", fmtShort(r.disp_dob))}
@@ -2495,12 +2598,64 @@ M.commitEdit = () => {
   if(r.disp_source !== "OTHER") r.disp_source_other = "";
   r.status = E.gone ? "DISPOSED" : "HELD";
   const now = stamp(); r.modified = now; if(!r.created) r.created = now;
+  const oldBase = E.orig ? photoBase(E.orig) : null;
   if(E.isNew) S.records.push(r); else { const i = S.records.indexOf(E.orig); if(i >= 0) S.records[i] = r; else S.records.push(r); }
+  if(oldBase && oldBase !== photoBase(r) && r.photos.length) syncPhotoNames(r, oldBase).then(res => {
+    if(res.renamed){ M.render(); M.toast(`Renamed ${plural(res.renamed, "photo file")} to match.`); }
+    if(res.stale) M.toast(`${plural(res.stale, "photo file")} kept the old name: the photo folder isn't writable here. The ledger still finds them.`);
+  });
   const dupSer = r.serial && S.records.filter(x => x !== r && x.serial && x.serial.toUpperCase() === r.serial.toUpperCase());
   M.editing = null; M.view = "list"; M.sel = r;
   markDirty(); M.render();
   M.toast((E.isNew ? `Added log ${r.log_no}.` : `Saved log ${r.log_no}.`) + (autoOn() ? "" : " Save the ledger to write it to the file."));
   if(dupSer && dupSer.length) M.toast(`Serial ${r.serial} also appears on log ${dupSer.map(x => x.log_no).join(", ")}.`, "error");
+};
+
+/* ---------- photos ---------- */
+M.loadThumbs = async () => {
+  const btns = [...$("q2").querySelectorAll(".q2-thumb[data-photo]")];
+  if(!btns.length) return;
+  let ready = PH.scanned && (PH.files.size > 0 || PH.name);
+  if(PH.dir && !PH.scanned){ try{ if((await PH.dir.queryPermission({ mode:"readwrite" })) === "granted"){ await scanFolder(); ready = true; } }catch(e){} }
+  for(const b of btns){
+    const n = b.dataset.photo;
+    if(!ready){ b.textContent = PH.dir ? "Click to allow folder access" : "Link the photo folder"; continue; }
+    const u = await photoURL(n);
+    if(u){ b.textContent = ""; const im = document.createElement("img"); im.src = u; im.alt = ""; im.loading = "lazy"; b.appendChild(im); }
+    else b.textContent = "Not in folder";
+  }
+};
+M.addPhotos = async r => {
+  if(!(await photoFolderReady())){
+    const res = await linkPhotoFolder();
+    M.render();
+    if(!res.ok) return;
+    return M.toast(`Photo folder: ${PH.name}${res.readonly ? " (read-only in this browser)" : ""}. Choose Add photos again to pick the pictures.`);
+  }
+  const files = await pickImages();
+  if(!files.length) return;
+  const res = await addPhotos(r, files);
+  M.render();
+  if(res.added.length) M.toast(`Added ${plural(res.added.length, "photo")} to log ${r.log_no}.` + (res.downloaded ? " This browser can't write to the folder, so the cleaned files were downloaded; move them into your photo folder." : ""));
+  if(res.failed.length) M.toast(`Couldn't read ${res.failed.join(", ")}. Try a JPEG or PNG.`, "error");
+};
+M.photoDialog = async (r, i) => {
+  const n = r.photos.length; if(!n) return;
+  i = (i + n) % n;
+  const name = r.photos[i];
+  if(!(await photoFolderReady())){ M.render(); return M.addPhotos(r); }
+  const u = await photoURL(name);
+  const res = await M.dialog(`<h2>Log ${h(r.log_no)}: photo ${i + 1} of ${n}</h2>
+    <div class="q2-photo-view">${u ? `<img src="${h(u)}" alt="Photo ${i + 1} of log ${h(r.log_no)}">` : `<p>This file isn't in the photo folder.</p>`}</div>
+    <div class="q2-photo-name">${h(name)}</div>
+    <div class="acts">${n > 1 ? `<button class="q2-btn" value="prev">Previous</button><button class="q2-btn" value="next">Next</button>` : ""}
+      <button class="q2-btn danger" value="remove">Remove from entry</button><button class="q2-btn primary" value="close">Close</button></div>`, { wide:true });
+  if(res.value === "prev") return M.photoDialog(r, i - 1);
+  if(res.value === "next") return M.photoDialog(r, i + 1);
+  if(res.value === "remove"){
+    if(!(await M.confirm("Remove this photo from the entry?", `${name} is taken off log ${r.log_no}. The file itself stays in the photo folder.`, "Remove from entry"))) return M.photoDialog(r, i);
+    removePhoto(r, name); M.render(); M.toast("Photo removed from the entry. The file is still in the folder.");
+  }
 };
 
 /* ---------- file actions ---------- */
@@ -2589,7 +2744,7 @@ M.onClick = async e => {
       DISP_KEYS.forEach(k => M.sel[k] = ""); M.sel.status = "HELD"; M.sel.modified = stamp(); markDirty(); M.render(); return M.toast(`Log ${M.sel.log_no} is held again.`);
     case "delete": {
       const r = M.sel;
-      if(!(await M.confirm(`Delete log ${r.log_no}?`, "This removes the entry from the ledger entirely. If it was sold or transferred, record a disposition instead; that keeps the paper trail.", "Delete entry", true))) return;
+      if(!(await M.confirm(`Delete log ${r.log_no}?`, "This removes the entry from the ledger entirely; its photo files stay in the folder. If it was sold or transferred, record a disposition instead; that keeps the paper trail.", "Delete entry", true))) return;
       S.records.splice(S.records.indexOf(r), 1); M.sel = null; markDirty(); M.render(); return M.toast(`Deleted log ${r.log_no}.`);
     }
     case "close": M.sel = null; return M.render();
@@ -2609,6 +2764,9 @@ M.onClick = async e => {
     case "clearsearch": M.q = ""; M.filter = "ALL"; return M.render();
     case "classic":
       M.sel = null; M.editing = null; M.view = "list"; return setUI("classic");
+    case "folder": { const res = await linkPhotoFolder(); M.render(); if(res.ok) M.toast(`Photo folder: ${PH.name}${res.readonly ? " (read-only in this browser)" : ""}.`); return; }
+    case "addphoto": return M.addPhotos(M.sel);
+    case "photo": return M.photoDialog(M.sel, +b.dataset.n);
   }
 };
 M.onInput = e => {
@@ -2627,6 +2785,216 @@ M.onKey = e => {
   }
   if(e.key === "Enter" && e.target.matches("tr[data-idx]")){ M.sel = S.records[+e.target.dataset.idx]; M.render(); }
 };
+
+/* ═══════════════════════════════════════════════════════════════════════
+   PHOTOS — shared by both interfaces.
+   Images live as ordinary files in a folder you choose; the CSV's "photos"
+   column lists each entry's file names, one per line.
+   Names: LOG-MAKE-MODEL-NN.jpg (no serial numbers in file names).
+   Every photo is re-encoded on the way in: that strips location and other
+   hidden data, applies the camera's rotation, and caps the size.
+   ═══════════════════════════════════════════════════════════════════════ */
+const PH = { dir:null, writable:false, scanned:false, files:new Map(), urls:new Map(), name:"" };
+const IMG_MAX = 2000, IMG_Q = 0.88;
+const IMG_RE = /\.(jpe?g|png|gif|webp|heic|heif|avif|bmp)$/i;
+
+function photoSlug(s){
+  return String(s || "")
+    .replace(/&/g, " and ").replace(/\+/g, "plus")
+    .replace(/[\/\\|:*?<>]+/g, "-")
+    .replace(/["'`″“”‘’]/g, "")
+    .trim().replace(/\s+/g, "_")
+    .replace(/[^A-Za-z0-9._-]+/g, "")
+    .replace(/[-_.]{2,}/g, m => m.includes("_") ? "_" : m.includes("-") ? "-" : ".")
+    .replace(/^[-_.]+|[-_.]+$/g, "");
+}
+function photoBase(r){ return [r.log_no, r.make, r.model].map(photoSlug).filter(Boolean).join("-") || "photo"; }
+function nextPhotoName(r, base){
+  base = base || photoBase(r);
+  const re = new RegExp("^" + base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "-(\\d+)\\.[A-Za-z0-9]+$");
+  let max = 0;
+  [...r.photos, ...PH.files.keys()].forEach(n => { const m = re.exec(n); if(m) max = Math.max(max, parseInt(m[1], 10)); });
+  return `${base}-${String(max + 1).padStart(2, "0")}.jpg`;
+}
+const photosToCell = list => (list || []).join("\n");
+const cellToPhotos = cell => String(cell || "").split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+
+/* --- remembering the folder between sessions (Chrome/Edge keep the handle in IndexedDB; no ledger data goes there) --- */
+function idbKV(mode, op){
+  return new Promise((resolve, reject) => {
+    let open;
+    try{ open = indexedDB.open("quickfire", 1); }catch(e){ return reject(e); }
+    open.onupgradeneeded = () => open.result.createObjectStore("kv");
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      let tx, req;
+      try{ tx = open.result.transaction("kv", mode); req = op(tx.objectStore("kv")); }
+      catch(e){ open.result.close(); return reject(e); }
+      tx.oncomplete = () => { open.result.close(); resolve(req && req.result); };
+      tx.onerror = () => { open.result.close(); reject(tx.error); };
+    };
+  });
+}
+async function restorePhotoFolder(){
+  try{
+    const d = await idbKV("readonly", st => st.get("photoDir"));
+    if(d && d.kind === "directory"){ PH.dir = d; PH.name = d.name; PH.writable = true; PH.scanned = false; }
+  }catch(e){}
+}
+async function scanFolder(){
+  PH.files = new Map();
+  for await (const [n, fh] of PH.dir.entries()) if(fh.kind === "file" && IMG_RE.test(n)) PH.files.set(n, fh);
+  PH.scanned = true;
+}
+function resetPhotoURLs(){ PH.urls.forEach(u => URL.revokeObjectURL(u)); PH.urls = new Map(); }
+
+/* is the folder usable right now? asks for permission if the browser needs it (call from a click or key press) */
+async function photoFolderReady(){
+  if(PH.dir){
+    try{
+      let p = await PH.dir.queryPermission({ mode:"readwrite" });
+      if(p !== "granted") p = await PH.dir.requestPermission({ mode:"readwrite" });
+      if(p !== "granted") return false;
+      if(!PH.scanned) await scanFolder();
+      return true;
+    }catch(e){ return false; }
+  }
+  return PH.files.size > 0 || !!PH.name;
+}
+/* choose the folder. Chrome/Edge: read and write. Others: read-only, chosen again each session. */
+async function linkPhotoFolder(){
+  if(window.showDirectoryPicker){
+    try{
+      const d = await window.showDirectoryPicker({ id:"quickfire-photos", mode:"readwrite" });
+      PH.dir = d; PH.name = d.name; PH.writable = true; resetPhotoURLs();
+      await scanFolder();
+      try{ await idbKV("readwrite", st => st.put(d, "photoDir")); }catch(e){}
+      return { ok:true };
+    }catch(e){
+      if(e && e.name === "AbortError") return { ok:false, cancelled:true };
+    }
+  }
+  return new Promise(resolve => {
+    const inp = $("photodir");
+    inp.onchange = () => {
+      const files = [...inp.files].filter(f => IMG_RE.test(f.name));
+      PH.dir = null; PH.writable = false; PH.scanned = true; resetPhotoURLs();
+      PH.files = new Map(files.map(f => [f.name, f]));
+      PH.name = inp.files[0] ? (inp.files[0].webkitRelativePath || "").split("/")[0] || "photos" : "photos";
+      inp.value = "";
+      resolve({ ok:true, readonly:true });
+    };
+    inp.oncancel = () => resolve({ ok:false, cancelled:true });
+    inp.click();
+  });
+}
+async function photoURL(name){
+  if(PH.urls.has(name)) return PH.urls.get(name);
+  const f = PH.files.get(name);
+  if(!f) return null;
+  const file = f.getFile ? await f.getFile() : f;
+  const u = URL.createObjectURL(file);
+  PH.urls.set(name, u);
+  return u;
+}
+function pickImages(){
+  return new Promise(resolve => {
+    const inp = $("photopick");
+    inp.onchange = () => { const fs = [...inp.files]; inp.value = ""; resolve(fs); };
+    inp.oncancel = () => resolve([]);
+    inp.click();
+  });
+}
+function loadImageEl(src){
+  return new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error("unreadable")); i.src = src; });
+}
+/* re-encode: strips EXIF/GPS, applies orientation, caps the long edge at IMG_MAX */
+async function cleanImage(file){
+  let src, tmp;
+  try{ src = await createImageBitmap(file, { imageOrientation:"from-image" }); }
+  catch(e){ tmp = URL.createObjectURL(file); try{ src = await loadImageEl(tmp); } finally { URL.revokeObjectURL(tmp); } }
+  const w0 = src.width, h0 = src.height, k = Math.min(1, IMG_MAX / Math.max(w0, h0));
+  const c = document.createElement("canvas");
+  c.width = Math.max(1, Math.round(w0 * k)); c.height = Math.max(1, Math.round(h0 * k));
+  const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
+  g.drawImage(src, 0, 0, c.width, c.height);
+  if(src.close) src.close();
+  return new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error("encode")), "image/jpeg", IMG_Q));
+}
+async function writePhoto(name, blob){
+  const fh = await PH.dir.getFileHandle(name, { create:true });
+  const w = await fh.createWritable(); await w.write(blob); await w.close();
+  PH.files.set(name, fh);
+}
+/* add photos to a record already in the ledger; returns what happened */
+async function addPhotos(r, files){
+  const out = { added:[], failed:[], downloaded:false };
+  for(const f of files){
+    let blob;
+    try{ blob = await cleanImage(f); }catch(e){ out.failed.push(f.name); continue; }
+    const name = nextPhotoName(r);
+    try{
+      if(PH.writable && PH.dir) await writePhoto(name, blob);
+      else { download(name, blob, "image/jpeg"); PH.files.set(name, new File([blob], name, { type:"image/jpeg" })); out.downloaded = true; }
+    }catch(e){ out.failed.push(f.name); continue; }
+    r.photos.push(name); out.added.push(name);
+  }
+  if(out.added.length){ r.modified = stamp(); markDirty(); }
+  return out;
+}
+/* after log/make/model change: rename this entry's photos that follow the old pattern */
+async function syncPhotoNames(r, oldBase){
+  const nb = photoBase(r);
+  if(!r.photos.length || oldBase === nb) return { renamed:0, stale:0 };
+  const mine = r.photos.filter(n => n.startsWith(oldBase + "-"));
+  if(!mine.length) return { renamed:0, stale:0 };
+  if(!PH.writable || !PH.dir || !(await photoFolderReady())) return { renamed:0, stale:mine.length };
+  let renamed = 0;
+  for(const old of mine){
+    const fh = PH.files.get(old);
+    if(!fh) continue;
+    const nn = nextPhotoName(r, nb);
+    try{
+      await writePhoto(nn, await fh.getFile());
+      await PH.dir.removeEntry(old);
+      PH.files.delete(old);
+      if(PH.urls.has(old)){ PH.urls.set(nn, PH.urls.get(old)); PH.urls.delete(old); }
+      r.photos[r.photos.indexOf(old)] = nn; renamed++;
+    }catch(e){}
+  }
+  if(renamed) markDirty();
+  return { renamed, stale: mine.length - renamed };
+}
+/* unlink from the entry; the file itself stays in the folder */
+function removePhoto(r, name){
+  const i = r.photos.indexOf(name);
+  if(i >= 0){ r.photos.splice(i, 1); r.modified = stamp(); markDirty(); }
+}
+
+/* --- classic mode: draw a photo as 4-level ordered-dither phosphor, CGA-sized --- */
+const BAYER4 = [0,8,2,10, 12,4,14,6, 3,11,1,9, 15,7,13,5];
+function hexRGB(hex){ const m = /#?([0-9a-f]{6})/i.exec(String(hex).trim()); const n = m ? parseInt(m[1], 16) : 0; return [n >> 16 & 255, n >> 8 & 255, n & 255]; }
+async function phosphorCanvas(url){
+  const img = await loadImageEl(url);
+  let W = 320, H = Math.round(320 * img.height / img.width);
+  if(H > 200){ H = 200; W = Math.round(200 * img.width / img.height); }
+  const c = document.createElement("canvas"); c.width = W; c.height = H;
+  const g = c.getContext("2d"); g.drawImage(img, 0, 0, W, H);
+  const d = g.getImageData(0, 0, W, H), px = d.data, L = new Float32Array(W * H);
+  let lo = 1, hi = 0;
+  for(let i = 0; i < W * H; i++){ const l = (0.299 * px[i*4] + 0.587 * px[i*4+1] + 0.114 * px[i*4+2]) / 255; L[i] = l; if(l < lo) lo = l; if(l > hi) hi = l; }
+  const cs = getComputedStyle(document.documentElement);
+  const pal = [cs.getPropertyValue("--tube"), cs.getPropertyValue("--phos-faint"), cs.getPropertyValue("--phos-dim"), cs.getPropertyValue("--phos")].map(hexRGB);
+  const span = Math.max(0.05, hi - lo);
+  for(let y = 0; y < H; y++) for(let x = 0; x < W; x++){
+    const i = y * W + x, l = (L[i] - lo) / span, t = (BAYER4[(y & 3) * 4 + (x & 3)] + 0.5) / 16;
+    const q = Math.max(0, Math.min(3, Math.floor(l * 3 + t)));
+    px[i*4] = pal[q][0]; px[i*4+1] = pal[q][1]; px[i*4+2] = pal[q][2]; px[i*4+3] = 255;
+  }
+  g.putImageData(d, 0, 0);
+  c.className = "phos-img";
+  return c;
+}
 
 /* ═══════════════════════════════════════════════════════════════════════
    EASTER EGG — X at the vault scrolls a random piece of art, then clears
@@ -2776,6 +3144,10 @@ document.addEventListener("drop", async e => {
   try{ if(item && item.getAsFileSystemHandle){ const h = await item.getAsFileSystemHandle(); if(h && h.kind === "file") handle = h; } }catch(_){}
   const f = handle ? await handle.getFile() : e.dataTransfer.files[0];
   if(!f) return;
+  if(IMG_RE.test(f.name) || /^image\//.test(f.type)){
+    const m = "TO ADD A PHOTO, OPEN THE RECORD AND CHOOSE ADD PHOTO.";
+    return S.ui === "q2" ? M.toast("To add a photo, open the entry and choose Add photos.") : say(m);
+  }
   if(S.ui === "q2"){
     if(M.view === "edit") return M.toast("Finish or cancel the entry you're editing first.", "error");
     const text = await f.text();
@@ -2797,6 +3169,7 @@ renderTop(); setInterval(renderTop, 20000);
 renderStatus();
 psEl.textContent = "";
 renderTyped();
+restorePhotoFolder().then(() => { if(S.ui === "q2") M.render(); });
 $("q2").addEventListener("click", M.onClick);
 $("q2").addEventListener("input", M.onInput);
 document.addEventListener("keydown", M.onKey);
