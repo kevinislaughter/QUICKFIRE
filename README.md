@@ -10,7 +10,7 @@
 ⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠙⠿⠋
 ```
 
-QUICKFIRE is a single HTML file. Open it in a browser and you get an 80-column DOS-era terminal that keeps a ledger of what you own: what came in, where it came from, what was done to it, and where it went. The ledger itself is a plain CSV file that you keep wherever you like. There is no server, no account, no install, and no build step.
+QUICKFIRE is a single HTML file. Open it in a browser and you get an 80-column DOS-era terminal that keeps a ledger of what you own: what came in, where it came from, what was done to it, and where it went. The ledger itself is a plain CSV file that you keep wherever you like. There is no server, no account, and no build step. Use it straight from the web page, open the file from your disk, or install it as a desktop app.
 
 ![The QUICKFIRE startup screen](screenshots/splash.png)
 
@@ -90,8 +90,7 @@ Each entry can have photos. They live as ordinary image files in a folder you ch
 
 ## Getting started
 
-1. Download `index.html`.
-2. Open it in a browser. Double-clicking the file is fine.
+1. Open **https://kevinislaughter.github.io/QUICKFIRE/**, or download `index.html` and double-click it.
 3. Press any key at the startup screen.
 4. Type `1` to log your first firearm, or `4` to open an existing ledger. `example-ledger.csv` in this repository is a fictional ledger to try it out with.
 5. Press **F2** to save.
@@ -129,10 +128,26 @@ Type these anywhere outside an entry.
 | `AUTOSAVE` | Toggle writing each change straight to the file |
 | `RECOVERY` | Toggle the browser recovery copy (turning it off erases it) |
 | `FOLDER` | Link the folder where photos are kept |
+| `INSTALL` | Install QUICKFIRE as an app (from its web page) |
+| `UPDATE` | Check the project page for a newer version |
 | `SOUND` | Toggle the PC speaker |
 | `2000` | Switch to Quickfire 2000 |
 | `LOOK` | Redraw the screen |
 | `ABOUT` | Version and credits |
+
+---
+
+## Install it as an app
+
+From **https://kevinislaughter.github.io/QUICKFIRE/** in Chrome or Edge, click the install icon at the right of the address bar (or type `INSTALL` in classic mode, or choose **More → Install as an app** in Quickfire 2000). On a Mac, Safari can do the same with **File → Add to Dock**.
+
+Installed, QUICKFIRE gets its own icon and window, with no tabs or address bar, and it works with no network at all. Everything else is unchanged: same ledger file, same photo folder, same saving.
+
+- **Open with.** The installed app can open `.csv` files directly: right-click your ledger, choose **Open with → QUICKFIRE**, and it opens ready to save in place.
+- **Updates happen only when you ask.** Type `UPDATE` in classic mode, or choose **More → Check for updates** in Quickfire 2000. QUICKFIRE then fetches the latest version from the project page and uses it the next time it starts. Nothing is replaced unless the whole download arrives intact.
+- **Removing it** works like any app: uninstall it from the app's own menu, or from your system's app list. Your ledger and photos are separate files and are never touched.
+
+Firefox can't install web apps; there, use the web page or the downloaded file.
 
 ---
 
@@ -188,7 +203,8 @@ Every export can be downloaded, printed, or shown on screen, for the whole ledge
 
 ## Your data
 
-- QUICKFIRE itself makes no network requests. The typeface is embedded, so the file works fully offline.
+- QUICKFIRE itself makes no network requests, except to fetch a new version when you ask it to with `UPDATE`. The typeface is embedded, so it works fully offline.
+- **Installed app:** the browser keeps a copy of the program (not your data) so it can start offline. When you open the app while online, the browser may quietly re-check the small helper file `sw.js` on the project page. That request carries nothing of yours, and the helper is written never to change, so it can't alter the app; only `UPDATE` does that. Opened as a file from disk, QUICKFIRE makes no requests at all.
 - **The ledger is not encrypted.** A ledger's disposition section can hold names, addresses, ID numbers and dates of birth. Keep the CSV somewhere you'd keep paper records.
 - **Recovery copy.** Unless you turn it off with `RECOVERY`, a plaintext copy of the ledger is also kept in the browser's local storage, so a closed tab doesn't cost you your work. Turning it off erases it.
 - **Photos** are re-saved without location or camera data. The photo folder is not encrypted either. In Chrome and Edge, the browser remembers which folder you linked (just the folder, not its contents) so it can offer it again.
