@@ -1,0 +1,12 @@
+# Your real ledger holds serial numbers and buyers' personal details.
+# Keep it out of the repository. Only the fictional example is tracked.
+*.csv
+!example-ledger.csv
+
+# Photos of your collection stay out too.
+photos/
+*.jpg
+*.jpeg
+*.heic
+*.heif
+*.webp

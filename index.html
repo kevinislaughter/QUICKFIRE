@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>QUICKFIRE</title>
+<meta name="theme-color" content="#020d05">
+<link rel="icon" href="icons/favicon-32.png" sizes="32x32">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <!--
   QUICKFIRE v1.0 — a single-file, local-first firearm ledger.
   The name is borrowed from the Quickfire Inventory Record Screen (c. 1990).
@@ -1516,6 +1519,22 @@ function globalVerb(input){
     case "OPEN": case "LOAD": case "RESTORE": openLogbook(); return true;
     case "EXPORT": case "PRINT": case "OUTPUT": exportStart(null); return true;
     case "2000": case "MODERN": setUI("q2"); return true;
+    case "INSTALL":
+      installApp().then(r => say(installMessage(r).toUpperCase()));
+      return true;
+    case "UPDATE": case "UPGRADE":
+      say("CALLING THE QUICKFIRE SITE...", "dim");
+      checkForUpdate().then(r => {
+        if(r.status === "updated"){
+          say(updateMessage(r).toUpperCase());
+          if(S.dirty) say("SAVE FIRST (F2), THEN TYPE RESTART.");
+          else { opts([["RESTART","R","RESTART NOW"],["M","M","LATER"]]); ask("RESTART?", v => { if(/^R/i.test(v.trim())) restartApp(); else goMenu(); }, "R RESTART  M LATER"); }
+        } else (r.status === "unreachable" ? err : say)(updateMessage(r).toUpperCase());
+      });
+      return true;
+    case "RESTART":
+      if(S.dirty){ err("SAVE FIRST (F2). RESTARTING NOW WOULD LOSE UNSAVED CHANGES."); return true; }
+      restartApp(); return true;
     case "FOLDER":
       linkPhotoFolder().then(res => say(res.ok ? `PHOTO FOLDER: ${PH.name.toUpperCase()}${res.readonly ? " (READ-ONLY IN THIS BROWSER)" : ""}.` : "NO FOLDER LINKED."));
       return true;
@@ -2245,6 +2264,8 @@ function showHelp(){
    RECOVERY            TOGGLE THE BROWSER RECOVERY COPY (OFF ERASES IT)
    CHECK               LIST WARNINGS FROM THE LAST FILE OPENED
    FOLDER              LINK THE FOLDER WHERE PHOTOS ARE KEPT
+   INSTALL             INSTALL QUICKFIRE AS AN APP (FROM ITS WEB PAGE)
+   UPDATE              CHECK THE QUICKFIRE SITE FOR A NEWER VERSION
    SOUND               TOGGLE THE PC SPEAKER
    2000                SWITCH TO QUICKFIRE 2000, THE PLAIN WEB VERSION
    ABOUT               VERSION AND CREDITS
@@ -2269,7 +2290,8 @@ function showHelp(){
 }
 function showAbout(){
   blank();
-  raw(` QUICKFIRE v${VERSION}. ONE HTML FILE, ONE CSV. MAKES NO NETWORK REQUESTS.
+  raw(` QUICKFIRE v${VERSION}. ONE HTML FILE, ONE CSV. MAKES NO NETWORK REQUESTS
+ EXCEPT WHEN YOU TYPE UPDATE.${APP.installed ? " RUNNING AS AN INSTALLED APP." : ""}
  NAME AND SPIRIT LIFTED FROM THE QUICKFIRE INVENTORY RECORD SCREEN (C. 1990).
  TYPEFACE: IBM VGA 9x16 FROM THE ULTIMATE OLDSCHOOL PC FONT PACK BY VILER,
  INT10H.ORG, CC BY-SA 4.0.`, "dim");
@@ -2292,6 +2314,7 @@ function setUI(mode){
   S.ui = mode;
   try{ localStorage.setItem(UI_PREF, mode); }catch(e){}
   document.documentElement.classList.toggle("q2", mode === "q2");
+  setThemeColor();
   if(mode === "q2"){ S.booting = false; M.render(); }
   else { $("q2").innerHTML = ""; fit(); goMenu(); focusIn(); }
 }
@@ -2358,6 +2381,8 @@ M.render = () => {
           <button data-act="recovery" role="menuitem">Browser recovery copy <small>${S.recovery ? "On" : "Off"}</small></button>
           <button data-act="warnings" role="menuitem">File warnings <small>${(S.lastWarnings || []).length}</small></button>
           <button data-act="folder" role="menuitem">Photo folder <small>${h(PH.name || "Not linked")}</small></button>
+          ${APP.installed ? "" : `<button data-act="install" role="menuitem">Install as an app</button>`}
+          ${APP.served ? `<button data-act="update" role="menuitem">Check for updates <small>v${h(VERSION)}</small></button>` : ""}
           <hr><button data-act="fresh" role="menuitem">Start a new ledger</button>
           <hr><button data-act="classic" role="menuitem">Switch to classic Quickfire</button>
         </div>
@@ -2768,6 +2793,16 @@ M.onClick = async e => {
     case "clearsearch": M.q = ""; M.filter = "ALL"; return M.render();
     case "classic":
       M.sel = null; M.editing = null; M.view = "list"; return setUI("classic");
+    case "install": { const r = await installApp(); if(r.status !== "accepted") M.toast(installMessage(r)); return; }
+    case "update": {
+      M.toast("Checking the QUICKFIRE site…");
+      const r = await checkForUpdate();
+      if(r.status !== "updated") return M.toast(updateMessage(r), r.status === "unreachable" ? "error" : "");
+      const d = await M.dialog(`<h2>Update ready</h2><p>${h(updateMessage(r))}</p>${S.dirty ? "<p>Save your ledger first; restarting now would lose unsaved changes.</p>" : ""}
+        <div class="acts"><button class="q2-btn" value="later">Later</button><button class="q2-btn primary" value="restart" ${S.dirty ? "disabled" : ""}>Restart now</button></div>`);
+      if(d.value === "restart") restartApp();
+      return;
+    }
     case "folder": { const res = await linkPhotoFolder(); M.render(); if(res.ok) M.toast(`Photo folder: ${PH.name}${res.readonly ? " (read-only in this browser)" : ""}.`); return; }
     case "addphoto": return M.addPhotos(M.sel);
     case "photo": return M.photoDialog(M.sel, +b.dataset.n);
@@ -2998,6 +3033,107 @@ async function phosphorCanvas(url){
   g.putImageData(d, 0, 0);
   c.className = "phos-img";
   return c;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   INSTALLED APP — install prompt, manual updates, opening .csv files from
+   the desktop. Only active when served over http(s) (e.g. GitHub Pages);
+   opened as a file from disk, none of this runs.
+   ═══════════════════════════════════════════════════════════════════════ */
+const APP_URL = "https://kevinislaughter.github.io/QUICKFIRE/";
+const APP = {
+  reg: null, prompt: null,
+  served: /^https?:$/.test(location.protocol) && "serviceWorker" in navigator,
+  installed: (window.matchMedia && matchMedia("(display-mode: standalone)").matches) || navigator.standalone === true,
+};
+if(APP.served){
+  const m = document.createElement("link"); m.rel = "manifest"; m.href = "manifest.webmanifest"; document.head.appendChild(m);
+  navigator.serviceWorker.register("sw.js", { scope: "./" }).then(r => { APP.reg = r; }).catch(() => {});
+}
+window.addEventListener("beforeinstallprompt", e => {
+  e.preventDefault(); APP.prompt = e;
+  if(S.ui === "q2" && typeof M !== "undefined" && M.view !== "edit") M.render();
+});
+window.addEventListener("appinstalled", () => {
+  APP.prompt = null; APP.installed = true;
+  notify("QUICKFIRE IS INSTALLED. IT NOW HAS ITS OWN ICON AND WINDOW, AND WORKS OFFLINE.");
+});
+function setThemeColor(){
+  const meta = document.querySelector('meta[name="theme-color"]'); if(!meta) return;
+  const dark = window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches;
+  meta.content = S.ui === "q2" ? (dark ? "#1A201C" : "#FFFFFF") : "#020d05";
+}
+async function installApp(){
+  if(APP.installed) return { status: "already" };
+  if(!APP.served) return { status: "local" };
+  if(!APP.prompt) return { status: "unavailable" };
+  const p = APP.prompt; APP.prompt = null;
+  p.prompt();
+  const c = await p.userChoice;
+  return { status: c.outcome === "accepted" ? "accepted" : "dismissed" };
+}
+/* asks the offline helper to fetch a fresh copy; nothing changes unless every file arrives */
+async function checkForUpdate(){
+  if(!APP.served) return { status: "local" };
+  const reg = APP.reg || await navigator.serviceWorker.getRegistration().catch(() => null);
+  const sw = reg && (reg.active || reg.waiting || reg.installing);
+  if(!sw) return { status: "nohelper" };
+  return new Promise(resolve => {
+    const ch = new MessageChannel();
+    const t = setTimeout(() => resolve({ status: "unreachable" }), 20000);
+    ch.port1.onmessage = e => { clearTimeout(t); resolve(e.data || { status: "unreachable" }); };
+    sw.postMessage({ type: "check-update" }, [ch.port2]);
+  });
+}
+function restartApp(){ S.dirty = false; location.reload(); }
+/* the installed app can be chosen in "Open with" for .csv files; a file opened that way saves in place */
+if("launchQueue" in window){
+  window.launchQueue.setConsumer(async params => {
+    const fh = params.files && params.files[0];
+    if(!fh) return;
+    let text, name;
+    try{ const f = await fh.getFile(); text = await f.text(); name = f.name; }catch(e){ return; }
+    if(S.booting && S.skipBoot) S.skipBoot();
+    const st = S.recovery ? unstash() : null;
+    const unsavedCopy = !S.dirty && st && !st.unreadable && st.dirty;
+    const go = () => S.ui === "q2" ? M.adopt(text, name, fh) : loadText(text, name, fh);
+    if(S.ui === "q2"){
+      const ok = S.dirty ? await M.guardDiscard(`Opening ${name}`)
+        : unsavedCopy ? await M.confirm("Replace the recovery copy?", `This browser holds a recovery copy with changes that were never saved to a file. Opening ${name} replaces it.`, "Open " + name, true)
+        : true;
+      if(ok){ M.restore = null; go(); }
+      return;
+    }
+    if(S.dirty || unsavedCopy){
+      blank();
+      say(S.dirty ? `THE CURRENT LEDGER HAS UNSAVED CHANGES. OPENING ${name.toUpperCase()} WILL DISCARD THEM.`
+                  : `THIS BROWSER HOLDS A RECOVERY COPY WITH CHANGES THAT WERE NEVER SAVED. OPENING ${name.toUpperCase()} REPLACES IT.`);
+      opts([["Y","Y","OPEN IT"],["N","N","KEEP WHAT I HAVE"]]);
+      ask("OPEN?", v => { if(/^Y/i.test(v.trim())) go(); else goMenu(); }, "Y OPEN  N CANCEL");
+      return;
+    }
+    go();
+  });
+}
+/* wording shared by both interfaces; classic shows it in capitals */
+function installMessage(r){
+  switch(r.status){
+    case "already": return "QUICKFIRE is already running as an installed app.";
+    case "local": return `Installing works from the QUICKFIRE web page, not a file opened from disk. Open ${APP_URL} in Chrome or Edge.`;
+    case "unavailable": return "This browser isn't offering to install right now. In Chrome or Edge, use the install icon at the right of the address bar; in Safari on a Mac, choose File > Add to Dock.";
+    case "accepted": return "Installing…";
+    default: return "Not installed.";
+  }
+}
+function updateMessage(r){
+  switch(r.status){
+    case "local": return "This copy was opened from a file on your disk, so it doesn't update itself. Download a fresh index.html from the project page to update.";
+    case "nohelper": return "The offline copy isn't set up yet. Open QUICKFIRE once while online, then try again.";
+    case "unreachable": return "Couldn't reach the QUICKFIRE site. Nothing was changed.";
+    case "current": return `You have the latest version${r.version ? " (v" + r.version + ")" : ""}.`;
+    case "updated": return `Version ${r.version || "(new)"} downloaded. It takes effect when QUICKFIRE restarts.`;
+    default: return "Nothing was changed.";
+  }
 }
 
 /* ═══════════════════════════════════════════════════════════════════════
