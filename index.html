@@ -166,7 +166,7 @@ html.q2 body{
 html.q2 #crt{display:none}
 html.q2 #q2{display:block; min-height:100%}
 #q2 *{box-sizing:border-box}
-#q2 button,#q2 input,#q2 select,#q2 textarea{font:inherit;color:inherit}
+:where(#q2) :is(button,input,select,textarea){font:inherit;color:inherit}
 #q2 :focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 #q2 .num{font-variant-numeric:tabular-nums}
 #q2 .ser{font-family:var(--mono);font-size:.92em}
@@ -1392,38 +1392,78 @@ function download(name, text, type="text/plain"){
 /* writes the ledger; returns what happened so each interface can word it its own way */
 async function saveCore(saveAs){
   const suggested = (S.fileName || "quickfire-ledger.csv").toLowerCase();
-  let failedName = "";
+  let failedName = "", error = "", reason = window.showSaveFilePicker ? "" : "noapi";
   if(window.showSaveFilePicker){
     let fh = S.fileHandle;
     try{
-      if(!fh || saveAs) fh = await window.showSaveFilePicker({ suggestedName: suggested, types:[{ description:"CSV ledger", accept:{ "text/csv":[".csv"] } }] });
+      if(!fh || saveAs) fh = await window.showSaveFilePicker({ suggestedName: S.fileName || suggested, types:[{ description:"CSV ledger", accept:{ "text/csv":[".csv"] } }] });
     }catch(e){
       if(e && e.name === "AbortError") return { status:"cancelled" };
-      fh = null;
+      fh = null; reason = "picker"; error = (e && (e.name || e.message)) || "";
     }
     if(fh){
       const rev = S.revision, csv = toCSV(S.records);
       if(await queueWrite(() => writeFile(fh, csv))){
         S.fileHandle = fh; S.fileName = fh.name;
+        rememberLedgerHandle(fh);
         noteSaved(rev);
         return { status:"saved", name:S.fileName };
       }
-      failedName = fh.name;
+      failedName = fh.name; reason = "write";
+      const e = S.lastWriteError; error = (e && (e.name || e.message)) || "";
     }
   }
   const rev = S.revision;
   download(suggested, toCSV(S.records), "text/csv");
   S.fileName = suggested;
   noteSaved(rev);
-  return { status:"downloaded", name:suggested, failedName };
+  return { status:"downloaded", name:suggested, failedName, reason, error };
+}
+/* why a save fell back to downloading, in plain words */
+function saveFallbackWhy(r){
+  const ua = navigator.userAgent;
+  if(r.reason === "write") return `Couldn't write to ${r.failedName}${r.error === "NotAllowedError" ? ": permission to edit the file was refused" : r.error ? " (" + r.error + ")" : ""}, so a copy was downloaded instead.`;
+  if(r.reason === "picker") return `The save dialog wouldn't open${r.error ? " (" + r.error + ")" : ""}, so a copy was downloaded instead. Try saving again.`;
+  if(navigator.brave) return "Brave switches off saving in place, so a copy was downloaded. To fix it: open brave://flags, search for File System Access API, set it to Enabled, and relaunch Brave.";
+  if(/Firefox\//.test(ua)) return "Firefox can't save to a file in place, so a copy was downloaded. Chrome or Edge can.";
+  if(/Safari\//.test(ua) && !/Chrome|Chromium|Edg\//.test(ua)) return "Safari can't save to a file in place, so a copy was downloaded. Chrome or Edge can.";
+  return "This browser can't save to a file in place, so a copy was downloaded. Chrome or Edge can.";
+}
+
+/* ---------- remembering the ledger file between sessions (Chrome/Edge keep the file's
+   handle, not its contents, in this browser's IndexedDB) ---------- */
+const LEDGER = { stored: null };
+async function rememberLedgerHandle(fh){
+  if(!fh || fh.kind !== "file") return;
+  LEDGER.stored = fh;
+  try{ await idbKV("readwrite", st => st.put(fh, "ledgerFile")); }catch(e){}
+}
+async function forgetLedgerHandle(){
+  LEDGER.stored = null;
+  try{ await idbKV("readwrite", st => st.delete("ledgerFile")); }catch(e){}
+}
+const ledgerReady = (async () => {
+  try{ const fh = await idbKV("readonly", st => st.get("ledgerFile")); if(fh && fh.kind === "file") LEDGER.stored = fh; }catch(e){}
+})();
+/* read the remembered file again; asks the browser for permission if it needs to (call from a click or key press) */
+async function reopenLedgerFile(fh){
+  try{
+    let p = await fh.queryPermission({ mode:"readwrite" });
+    if(p !== "granted") p = await fh.requestPermission({ mode:"readwrite" });
+    if(p !== "granted") return { ok:false, why:"Permission to open the file was refused." };
+    const f = await fh.getFile();
+    return { ok:true, text: await f.text(), name: f.name };
+  }catch(e){
+    return { ok:false, why: e && e.name === "NotFoundError" ? `${fh.name} isn't where it was. It may have been moved, renamed or deleted; use Open to find it.` : `Couldn't open ${fh.name}${e && e.name ? " (" + e.name + ")" : ""}.` };
+  }
 }
 async function saveLogbook(saveAs, then){
   const r = await saveCore(saveAs);
   if(r.status === "cancelled") say(S.dirty ? "SAVE CANCELLED. THE INK IS STILL WET." : "SAVE CANCELLED.");
   else if(r.status === "saved"){ ok(`LEDGER WRITTEN TO ${r.name.toUpperCase()}  (${S.records.length} RECORD${S.records.length===1?"":"S"})`); beep(1320,.05); }
   else {
-    if(r.failedName) err(`COULD NOT WRITE TO ${r.failedName.toUpperCase()}. DOWNLOADING A COPY INSTEAD.`);
-    ok(`DOWNLOAD STARTED: ${r.name.toUpperCase()}. CHECK YOUR DOWNLOADS FOLDER. THIS BROWSER CAN'T WRITE IN PLACE, SO EACH SAVE IS A NEW COPY.`);
+    err(saveFallbackWhy(r).toUpperCase());
+    say(`THE DOWNLOAD IS NAMED ${r.name.toUpperCase()} (YOUR BROWSER MAY ADD A NUMBER). CHECK YOUR DOWNLOADS FOLDER.`);
   }
   renderStatus(); if(then) then();
 }
@@ -1460,6 +1500,7 @@ function adoptLedger(text, name, handle){
   const res = parseLedger(text);
   if(res.errors.length) return res;
   S.records = res.records; S.fileName = name; S.fileHandle = handle || null;
+  if(handle) rememberLedgerHandle(handle);
   markLoaded(); stash();
   S.lastWarnings = res.warnings;
   return res;
@@ -1535,6 +1576,7 @@ function globalVerb(input){
     case "RESTART":
       if(S.dirty){ err("SAVE FIRST (F2). RESTARTING NOW WOULD LOSE UNSAVED CHANGES."); return true; }
       restartApp(); return true;
+    case "REOPEN": classicReopen(); return true;
     case "FOLDER":
       linkPhotoFolder().then(res => say(res.ok ? `PHOTO FOLDER: ${PH.name.toUpperCase()}${res.readonly ? " (READ-ONLY IN THIS BROWSER)" : ""}.` : "NO FOLDER LINKED."));
       return true;
@@ -1631,7 +1673,7 @@ function freshLedger(){
     say(S.dirty ? "THE CURRENT LEDGER HAS UNSAVED CHANGES. A FRESH LEDGER DISCARDS THEM." : "CLOSE THIS LEDGER AND START A BLANK ONE? (THE FILE ON DISK IS UNTOUCHED.)");
     opts([["Y","Y","START FRESH"],["N","N","KEEP THIS ONE"]]);
     ask("FRESH?", v => {
-      if(/^Y/i.test(v)){ S.records = []; S.fileName = ""; S.fileHandle = null; markLoaded(); dropStash(); goMenu("A CLEAN LEDGER. THE PAGES SMELL OF NOTHING YET."); }
+      if(/^Y/i.test(v)){ S.records = []; S.fileName = ""; S.fileHandle = null; markLoaded(); dropStash(); forgetLedgerHandle(); goMenu("A CLEAN LEDGER. THE PAGES SMELL OF NOTHING YET."); }
       else goMenu();
     }, "Y START FRESH  N CANCEL");
   } else goMenu("THE LEDGER IS ALREADY BLANK.");
@@ -2263,6 +2305,7 @@ function showHelp(){
    AUTOSAVE            TOGGLE WRITING EACH CHANGE STRAIGHT TO THE FILE
    RECOVERY            TOGGLE THE BROWSER RECOVERY COPY (OFF ERASES IT)
    CHECK               LIST WARNINGS FROM THE LAST FILE OPENED
+   REOPEN              OPEN THE LEDGER FILE YOU USED LAST TIME
    FOLDER              LINK THE FOLDER WHERE PHOTOS ARE KEPT
    INSTALL             INSTALL QUICKFIRE AS AN APP (FROM ITS WEB PAGE)
    UPDATE              CHECK THE QUICKFIRE SITE FOR A NEWER VERSION
@@ -2389,6 +2432,8 @@ M.render = () => {
       </div>
     </div>
   </header>
+  ${M.reopen && !S.records.length ? `<div class="q2-banner"><p>Last time you worked in <b>${h(M.reopen.name)}</b>. Reopen it? Saves will write straight back to it.</p>
+     <button class="q2-btn primary" data-act="reopen">Reopen ${h(M.reopen.name)}</button><button class="q2-btn plain" data-act="noreopen">Not now</button></div>` : ""}
   ${M.restore ? `<div class="q2-banner warn"><p>A recovery copy from ${h(new Date(M.restore.savedAt).toLocaleString())} is still in this browser (${plural(M.restore.records.length, "record")}${M.restore.dirty ? ", with changes that were never saved to a file" : ""}).</p>
      <button class="q2-btn primary" data-act="restore">Restore it</button><button class="q2-btn" data-act="discardrestore">Discard it</button></div>` : ""}
   ${M.warnings && M.warnings.length ? `<div class="q2-banner warn"><p>${plural(M.warnings.length, "warning")} while opening ${h(S.fileName)}. The ledger loaded; some values may need a look.</p>
@@ -2426,7 +2471,7 @@ M.listHTML = (st, nfa) => {
   if(!S.records.length) return `<main class="q2-main"><div class="q2-empty">
       <h2>${S.fileName ? "This ledger is empty" : "No ledger open"}</h2>
       <p>Open an existing ledger file, or start with your first entry.</p>
-      <button class="q2-btn primary" data-act="new">New entry</button> <button class="q2-btn" data-act="open">Open a ledger</button>
+      ${LEDGER.stored ? `<button class="q2-btn primary" data-act="reopen">Reopen ${h(LEDGER.stored.name)}</button> ` : ""}<button class="q2-btn ${LEDGER.stored ? "" : "primary"}" data-act="new">New entry</button> <button class="q2-btn" data-act="open">Open a ledger</button>
       <p style="margin-top:14px">You can also drop a .csv file anywhere on this page.</p></div></main>`;
   const list = M.list();
   const cols = [["log_no","Log"],["type","Type"],["make","Make"],["model","Model"],["caliber","Caliber"],["serial","Serial"],["acq_date","Acquired"],["status","Status"],["photos","Pic"]];
@@ -2691,7 +2736,7 @@ M.photoDialog = async (r, i) => {
 M.save = async saveAs => {
   const r = await saveCore(saveAs);
   if(r.status === "saved") M.toast(`Saved ${plural(S.records.length, "entry").replace("entrys","entries")} to ${r.name}.`);
-  else if(r.status === "downloaded") M.toast(`${r.failedName ? `Couldn't write to ${r.failedName}. ` : ""}Download started: ${r.name}. This browser saves by downloading a new copy.`, r.failedName ? "error" : "");
+  else if(r.status === "downloaded") M.toast(saveFallbackWhy(r), "error");
   else if(r.status === "cancelled") M.toast("Save cancelled.");
   M.render();
 };
@@ -2787,8 +2832,21 @@ M.onClick = async e => {
     case "dismisswarn": M.warnings = null; return M.render();
     case "fresh":
       if(!(await M.guardDiscard("Starting a new ledger"))) return;
-      S.records = []; S.fileName = ""; S.fileHandle = null; markLoaded(); dropStash(); M.sel = null; M.warnings = null; M.render(); return;
-    case "restore": { const st = M.restore; S.records = st.records; S.fileName = st.fileName || ""; markLoaded(); if(st.dirty){ S.revision = 1; S.dirty = true; } M.restore = null; M.render(); return M.toast("Recovery copy restored." + (S.fileName ? " Saving will ask where to write." : "")); }
+      S.records = []; S.fileName = ""; S.fileHandle = null; markLoaded(); dropStash(); forgetLedgerHandle(); M.sel = null; M.warnings = null; M.render(); return;
+    case "restore": {
+      const st = M.restore; S.records = st.records; S.fileName = st.fileName || ""; markLoaded(); if(st.dirty){ S.revision = 1; S.dirty = true; }
+      const fh = LEDGER.stored && LEDGER.stored.name === S.fileName ? LEDGER.stored : null;
+      S.fileHandle = fh; M.restore = null; M.reopen = null; M.render();
+      return M.toast("Recovery copy restored." + (fh ? ` Saving writes to ${fh.name}.` : S.fileName ? " Saving will ask where to write." : ""));
+    }
+    case "reopen": {
+      const fh = M.reopen || LEDGER.stored; if(!fh) return;
+      if(!(await M.guardDiscard(`Reopening ${fh.name}`))) return;
+      const r = await reopenLedgerFile(fh);
+      if(!r.ok) return M.toast(r.why, "error");
+      M.reopen = null; return M.adopt(r.text, r.name, fh);
+    }
+    case "noreopen": M.reopen = null; return M.render();
     case "discardrestore": dropStash(); M.restore = null; return M.render();
     case "clearsearch": M.q = ""; M.filter = "ALL"; return M.render();
     case "classic":
@@ -3205,8 +3263,37 @@ function boot(){
   });
   at(t1 + 3500, finish);
 }
-function afterBoot(){
+async function classicReopen(after){
+  const fh = LEDGER.stored;
+  if(!fh) return err("NO LEDGER FILE IS REMEMBERED YET. OPEN ONE, OR SAVE THIS ONE, AND IT WILL BE.");
+  if(S.dirty){
+    say(`THE CURRENT LEDGER HAS UNSAVED CHANGES. REOPENING ${fh.name.toUpperCase()} WILL DISCARD THEM.`);
+    opts([["Y","Y","DISCARD AND REOPEN"],["N","N","KEEP WORKING"]]);
+    return ask("REOPEN?", v => { if(/^Y/i.test(v.trim())){ S.dirty = false; classicReopen(after); } else goMenu(); }, "Y REOPEN  N CANCEL");
+  }
+  const r = await reopenLedgerFile(fh);
+  if(r.ok) return loadText(r.text, r.name, fh);
+  err(r.why.toUpperCase());
+  if(after) after();
+}
+async function afterBoot(){
   loadRecoveryPref();
+  await ledgerReady;
+  const st0 = S.recovery ? unstash() : null;
+  const fh = LEDGER.stored;
+  /* a file is remembered and the browser copy holds nothing unsaved: offer the file itself */
+  if(fh && !(st0 && !st0.unreadable && st0.dirty)){
+    blank();
+    say(`LAST TIME YOU WORKED IN ${fh.name.toUpperCase()}. REOPEN IT? SAVES WILL WRITE STRAIGHT BACK TO IT.`);
+    opts([["Y","Y","REOPEN " + fh.name.toUpperCase()],["N","N","NOT NOW"]]);
+    return ask("REOPEN?", v => {
+      if(/^N/i.test(v.trim())) return afterBootRestore();
+      classicReopen(afterBootRestore);
+    }, "Y REOPEN  N NOT NOW");
+  }
+  afterBootRestore();
+}
+function afterBootRestore(){
   const st = S.recovery ? unstash() : null;
   let recs = [];
   if(st && st.unreadable){ goMenu("A RECOVERY COPY FROM AN UNKNOWN OR DAMAGED FORMAT WAS FOUND IN THIS BROWSER AND IGNORED."); return; }
@@ -3221,7 +3308,12 @@ function afterBoot(){
     opts([["Y","Y","PICK UP WHERE YOU LEFT OFF"],["N","N","START CLEAN (DISCARDS IT)"]]);
     ask("RESTORE?", v => {
       if(/^N/i.test(v.trim())){ dropStash(); goMenu(); }
-      else { S.records = recs; S.fileName = st.fileName || ""; markLoaded(); if(st.dirty){ S.revision = 1; S.dirty = true; } goMenu("WORKING COPY RESTORED." + (S.fileName && window.showSaveFilePicker ? " THE FIRST SAVE WILL ASK WHERE TO WRITE." : "")); }
+      else {
+        S.records = recs; S.fileName = st.fileName || ""; markLoaded(); if(st.dirty){ S.revision = 1; S.dirty = true; }
+        const fh = LEDGER.stored && LEDGER.stored.name === S.fileName ? LEDGER.stored : null;
+        S.fileHandle = fh;
+        goMenu("WORKING COPY RESTORED." + (fh ? ` SAVING WRITES TO ${fh.name.toUpperCase()}.` : S.fileName && window.showSaveFilePicker ? " THE FIRST SAVE WILL ASK WHERE TO WRITE." : ""));
+      }
     }, "Y RESTORE  N START CLEAN");
   } else goMenu();
 }
@@ -3320,6 +3412,13 @@ if(savedUI() === "q2"){
   const st = S.recovery ? unstash() : null;
   if(st && !st.unreadable){ const res = parseLedger(st.csv); if(!res.errors.length && res.records.length) M.restore = { records: res.records, savedAt: st.savedAt, fileName: st.fileName, dirty: st.dirty }; }
   setUI("q2");
+  ledgerReady.then(() => {
+    if(!LEDGER.stored || S.records.length) return;
+    if(M.restore && M.restore.dirty) return M.render();          /* unsaved work wins; restoring rebinds the file */
+    M.reopen = LEDGER.stored;
+    if(M.restore && M.restore.fileName === LEDGER.stored.name) M.restore = null;   /* the file itself is the better copy */
+    M.render();
+  });
 } else {
   focusIn();
   boot();

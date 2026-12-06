@@ -127,6 +127,7 @@ Type these anywhere outside an entry.
 | `CHECK` | List warnings from the last file opened |
 | `AUTOSAVE` | Toggle writing each change straight to the file |
 | `RECOVERY` | Toggle the browser recovery copy (turning it off erases it) |
+| `REOPEN` | Open the ledger file you used last time |
 | `FOLDER` | Link the folder where photos are kept |
 | `INSTALL` | Install QUICKFIRE as an app (from its web page) |
 | `UPDATE` | Check the project page for a newer version |
@@ -155,10 +156,13 @@ Firefox can't install web apps; there, use the web page or the downloaded file.
 
 | Browser | Saving |
 |---|---|
-| Chrome, Edge (desktop) | The first save asks where to put the file. After that, every save, and autosave if it's on, writes to that same file. Opening a ledger with `OPEN` binds it the same way. |
+| Chrome, Edge (desktop) | The first save asks where to put the file. After that, every save, and autosave if it's on, writes to that same file. Opening a ledger with `OPEN` binds it the same way. QUICKFIRE remembers the file: next time, it offers to reopen it, and saves go straight back to it. |
+| Brave | Brave switches in-place saving off. To turn it on, open `brave://flags`, search for **File System Access API**, set it to Enabled, and relaunch. Until then, saves download a copy. |
 | Firefox, Safari | Each save downloads a fresh copy of the ledger. These browsers don't let a web page write to a file in place. |
 
-The status bar shows the file name, an asterisk when there are unsaved changes, and `AUTO` while autosave is writing to the file.
+If a save ever falls back to downloading, QUICKFIRE says why. The status bar shows the file name, an asterisk when there are unsaved changes, and `AUTO` while autosave is writing to the file.
+
+The first time QUICKFIRE reopens a remembered file in a session, the browser asks permission to edit it. In the installed app, choosing **Allow on every visit** stops it asking again. Type `REOPEN` in classic mode to open the remembered file at any time.
 
 ### Log numbers
 
